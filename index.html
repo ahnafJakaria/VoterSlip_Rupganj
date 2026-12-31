@@ -1088,24 +1088,23 @@ function confirmedPlace(s){
  return text
 }
 // Source-specific, user-confirmed name repairs. Do not infer other valid names.
-const KNOWN_NAME_REPAIRS=new Map([['আবু বyr','আবু বকর'],['আোনুয়ারা','আনোয়ারা'],['িআরিফ','আরিফ']].map(([a,b])=>[a.normalize('NFC'),b.normalize('NFC')]));
+const KNOWN_NAME_REPAIRS=new Map([['আবু বyr','আবু বকর'],['আোনুয়ারা','আনোয়ারা'],['িআরিফ','আরিফ'],['অোমনা','আমেনা']].map(([a,b])=>[a.normalize('NFC'),b.normalize('NFC')]));
+// Only dependent vowel signs before an independent vowel are impossible at a word boundary.
+// Do not move pre-base signs before consonants: that can change a valid name.
 function correctedKnownName(value){
- const original=cleanText(value);
- let result=original;
+ let result=cleanText(value);
  for(const [bad,good] of KNOWN_NAME_REPAIRS){
-  // Match a whole name or a complete token sequence, including names with prefixes.
   if(result.includes(bad))result=result.replace(new RegExp('(?<![\\p{L}\\p{M}])'+bad+'(?![\\p{L}\\p{M}])','gu'),good);
  }
- // A leading i-kar before the independent vowel আ is invalid. Keep the original
- // in the auto-correction history for human verification.
- return result.replace(/(^|\s)ি(?=আ[\u0980-\u09ff]+)/gu,'$1')
+ return result.replace(/(^|[^\p{L}\p{M}])([ািীেো]+)(?=[অআইঈউঊঋএঐওঔ])/gu,'$1')
 }
 function applyKnownNameRepairs(v){
- for(const k of ['name','father']){
+ for(const k of ['name','father','mother']){
   if(v.verified||v._manualEdits&&Object.hasOwn(v._manualEdits,k))continue;
-  const value=correctedKnownName(v[k]);
-  if(value&&value!==cleanText(v[k])){
-   if(autoEnabled()){recordAutoCorrection(v,k,value,'পরিচিত OCR ভুল — মূল PDF মিলিয়ে নিন');if(v.ocrAlternatives?.[k]){v.ocrAlternatives={...v.ocrAlternatives};delete v.ocrAlternatives[k]}}
+  const original=cleanText(v[k]);
+  const value=correctedKnownName(original);
+  if(value&&value!==original){
+   if(autoEnabled()){recordAutoCorrection(v,k,value,'বাংলা OCR: অসম্ভব কার-ক্রম বা পরিচিত ভুল — মূল PDF মিলিয়ে নিন');if(v.ocrAlternatives?.[k]){v.ocrAlternatives={...v.ocrAlternatives};delete v.ocrAlternatives[k]}}
    else addOcrAlternative(v,k,value)
   }
  }
@@ -1149,7 +1148,7 @@ function banglaSpellingIssues(s){
  const issues=[];s=String(s??'').normalize('NFC');
  if(/[\ufffd\u25cc<>\u0080-\u02ff\ue000-\uf8ff]/u.test(s))issues.push('অশনাক্ত বা ভাঙা বাংলা অক্ষর');
  if(/[\u0980-\u09ff][A-Za-z]|[A-Za-z][\u0980-\u09ff]/u.test(s))issues.push('বাংলা শব্দের মধ্যে ইংরেজি অক্ষর');
- if(/[অআইঈউঊঋএঐওঔ][\u09be-\u09cc]/u.test(s))issues.push('স্বরবর্ণের পরে অস্বাভাবিক কার');
+ if(/[অআইঈউঊঋএঐওঔ][\u09be-\u09cc\u09d7\u09e2\u09e3]/u.test(s))issues.push('স্বরবর্ণের পরে অস্বাভাবিক কার');
  if(/(?:^|\s)[\u0981-\u0983\u09bc\u09be-\u09cd\u09d7\u09e2\u09e3]/u.test(s))issues.push('শব্দের শুরুতে কার বা হসন্ত');
  if(/\u09cd[\u200c\u200d]?\u09cd/u.test(s))issues.push('পরপর হসন্ত');
  if(/\u09cd[\u200c\u200d]?[\u09be-\u09cc\u09d7\u09e2\u09e3]/u.test(s))issues.push('হসন্তের পরে অস্বাভাবিক কার');
