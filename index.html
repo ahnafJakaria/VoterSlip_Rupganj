@@ -1082,7 +1082,7 @@ const bn=v=>String(v).replace(/\d/g,d=>"০১২৩৪৫৬৭৮৯"[d]),en=v
 // Only known, bounded place-name variants are canonicalized. Never apply this to person names.
 const BRAHMAN_PLACE=/(?<![\p{L}\p{M}])(?:ব্রা(?:হ্?ম|ক্ষ|ক্?ষ|ম্ম|ম)[ণন]?|ব্রাহ্মণ)[\s\u200c\u200d]*খ[া]?ল[ীি](?![\p{L}\p{M}])/gu;
 function confirmedPlace(s){
- const text=cleanText(s).replace(BRAHMAN_PLACE,'ব্রাহ্মণখালী');
+ const text=areaNameOnly(s).replace(BRAHMAN_PLACE,'ব্রাহ্মণখালী');
  const fixes=[['বাড়ীয়াছিন','বাড়ীয়াছনি'],['বাগেবড়','বাগবেড়']];
  for(const [bad,good] of fixes)if(text===bad.normalize('NFC'))return good.normalize('NFC');
  return text
@@ -1409,8 +1409,9 @@ function serialNumber(v){const s=norm(v?.serial);return /^\d{1,6}$/.test(s)?Numb
 function serialCompare(a,b){const wa=Number(wardNumber(a?.ward))||Number.MAX_SAFE_INTEGER,wb=Number(wardNumber(b?.ward))||Number.MAX_SAFE_INTEGER;return serialNumber(a)-serialNumber(b)||wa-wb||(a._order??0)-(b._order??0)}
 
 function genderOf(v){return filesMap.get(v.source)?.override||v.gender||'unknown'}
-function officialKey(v){return norm(v.area||'')}
-function officialLabel(v){return v.area||'এলাকা অজানা'}
+function areaNameOnly(value){return cleanText(value||'').split(/\s*(?:সর্ব\s*মোট|মোট)\s*ভোটার\s*সংখ্যা/u)[0].replace(/\s*(?:সর্বমোট\s*ভোটার\s*সংখ্যা\s*[:ঃ]?|মোট\s*ভোটার\s*সংখ্যা\s*[:ঃ]?|[-–—])\s*[০-৯0-9][০-৯0-9,]*\s*$/u,'').trim()}
+function officialKey(v){return norm(areaNameOnly(v.area))}
+function officialLabel(v){return areaNameOnly(v.area)||'এলাকা অজানা'}
 function uidRow(v,source,i){return {...v,source,uid:source+':'+i,selected:false,gender:['male','female','unknown'].includes(v.gender)?v.gender:'unknown',area:String(v.area||''),areaCode:String(v.areaCode||''),ward:wardNumber(v.ward),ocr:!!v.ocr,verified:!!v.verified}}
 function rebuild(){
  voters=[];rowMap.clear();areaCounts.clear();areaIndex.clear();wardAreaCounts.clear();wardIndex.clear();wardCounts.clear();genderIndex.clear();searchKeys=new WeakMap();searchIndex=null;searchIndexToken++;exactIdIndex=new Map();exactDateIndex=new Map();birthYearIndex=new Map();querySoundCache.clear();
@@ -1481,26 +1482,85 @@ async function ocrPage(pg,high=false,psm=high?"11":"6"){
 }
 async function releaseOCR(){if(ocrWorker)try{await ocrWorker.terminate()}catch{}ocrWorker=null}
 
+
+// Area-only OCR corrections verified against the printed area headers of the
+// supplied PDFs. Exact legacy header text, not guesses from voter addresses.
+const AREA_HEADER_READINGS=new Map(Object.entries({"Ïটক Ïনায়াėা": "টেক নোয়াদ্দা", "বাড়ীয়াছিন": "বাড়ীয়াছনি", "বাড়ীয়ার Ïটক": "বাড়ীয়ার টেক", "মাইজপাড়া": "মাইজপাড়া", "Ïকয়ািরয়া": "কেয়ারিয়া", "Ïগায়ালপাড়া": "গোয়ালপাড়া", "পািনআåা": "পানিআগ্রা", "পিশ (কািদরারেটক বােদ)": "পশি (কাদিরারটেক বাদে)", "বাগেবড়": "বাগবেড়", "আগারপাড়া": "আগারপাড়া", "আলমপুর": "আলমপুর", "Žিতয়াব": "গুতিয়াব", "দিÙণ বাগ": "দক্ষিণ বাগ", "দিড়Žিতয়াব": "দড়িগুতিয়াব", "বাগবাড়ী": "বাগবাড়ী", "ĽাŸনখালী": "ব্রাহ্মণখালী", "ƀলিপনা": "সুলপিনা", "Ïমাগলান": "মোগলান", "িপতলগý": "পিতলগঞ্জ", "মধুখালী": "মধুখালী", "জাংগীর": "জাংগীর", "ƀিরয়াব": "সুরিয়াব", "হািরĤা": "হারিন্দা", "িভংরাব": "ভিংরাব", "মুƄরী পিŔমাংশ": "মুশুরী পশ্চিমাংশ", "সাহাপুর": "সাহাপুর", "দিÙণ নবåাম উēরাংশ": "দক্ষিণ নবগ্রাম উত্তরাংশ", "Ƃপগý": "রূপগঞ্জ", "িপতলগý ঋিষপাড়া": "পিতলগঞ্জ ঋষিপাড়া", "মুƄরী পূবÎাংশ": "মুশুরী পূর্বাংশ", "দিÙণ নবåাম দিÙণাংশ": "দক্ষিণ নবগ্রাম দক্ষিণাংশ", "Žিতয়াব (রাজউক পূবÎাচল অংশ)": "গুতিয়াব (রাজউক পূর্বাচল অংশ)", "ইউƀফগý": "ইউসুফগঞ্জ", "হাড়ারবাড়ী": "হাড়ারবাড়ী", "কািদরারেটক (পিশ বােদ)": "কাদিরারটেক (পশি বাদে)", "মাইজগঁাও": "মাইজগাঁও", "ইউƀফগý (রাজউক পূবÎাচল অংশ)": "ইউসুফগঞ্জ (রাজউক পূর্বাচল অংশ)", "Ïভালানাথপুর": "ভোলানাথপুর"}).map(([k,v])=>[k.normalize('NFC'),v]));
+const AREA_SCHEMA=2;
+const AREA_NAME_LABEL=/^(?:ভোটার\s*এলাকার\s*নাম|ভোটার\s*এলাকা|Ïভাটার\s*এলাকার\s*নাম|Ïভাটার\s*এলাকা)(?=$|[\s:ঃ：])/u;
+const AREA_CODE_LABEL=/^(?:ভোটার|Ïভাটার)\s*এলাকার?\s*(?:নম্বর|নং|কোড|নńর|Ïকাড)(?=$|[\s:ঃ：])/u;
+const AREA_STOP=/(?:\s*(?:সবÎেমাট|সর্ব\s*মোট|সর্বমোট|মোট|Ïমাট)\s*(?:পুরুষ\s*|মহিলা\s*|পুƁষ\s*|মিহলা\s*)?(?:Ïভাটার|ভোটার)\s*(?:সংখËা|সংখ্যা)|\s+(?:Ïভাটার|ভোটার)\s*এলাকার?\s*(?:নńর|Ïকাড|নম্বর|নং|কোড)|\s+(?:ওয়ার্ড|ওয়ার্ড|ওয়াডÎ)\s*(?:নম্বর|নং|নńর))/u;
+const areaRawKey=x=>String(x??'').normalize('NFC').replace(/\s+/gu,' ').trim();
+function strictAreaPage(items,decode,page,pageTop=null){
+ const arr=items.filter(x=>String(x.str??'').trim()).map(x=>({...x,str:areaRawKey(x.str)}));
+ if(!arr.length)return {};
+ // On record pages only look in the printed header, never in voter details.
+ // PDF coordinates count upward; OCR lines use the same convention.
+ const top=Number.isFinite(pageTop)?pageTop:Math.max(...arr.map(x=>Number(x.transform?.[5])||0));
+ const header=page===1?arr:arr.filter(x=>!Number.isFinite(x.transform?.[5])||x.transform[5]>=top-140);
+ const nameVotes=new Set(),codeVotes=new Set();
+ function following(it){
+  const x=it.transform?.[4],y=it.transform?.[5];if(!Number.isFinite(x)||!Number.isFinite(y))return '';
+  const right=header.filter(h=>h!==it&&Math.abs((h.transform?.[5]??Infinity)-y)<=3.5&&h.transform?.[4]>=x+(it.width||0)-2).sort((a,b)=>a.transform[4]-b.transform[4]);
+  let out='',end=0;
+  for(const z of right){if(out&&z.transform[4]-end>Math.max(10,(z.height||10)*.8))break;
+   if(AREA_STOP.test(' '+z.str)||AREA_CODE_LABEL.test(z.str)||AREA_NAME_LABEL.test(z.str))break;
+   out+=(out&&z.transform[4]-end>2?' ':'')+z.str;end=z.transform[4]+(z.width||0);
+  }return out;
+ }
+ for(const it of header){
+  const raw=it.str,decoded=decode(raw,it.fontName);
+  if(startRe.test(decoded))continue;
+  let cm=raw.match(AREA_CODE_LABEL),nm=raw.match(AREA_NAME_LABEL);
+  // An area code is never a name.
+  if(cm){const val=(raw.slice(cm[0].length).replace(/^[\s:ঃ：-]+/u,'')||following(it)).match(/^[০-৯0-9]+/u);if(val)codeVotes.add(en(val[0]));continue}
+  if(!nm)continue;
+  let value=raw.slice(nm[0].length).replace(/^[\s:ঃ：-]+/u,'').trim();
+  if(!value)value=following(it);
+  value=areaRawKey(value.split(AREA_STOP)[0]).replace(/^[\s:ঃ：-]+|[\s,;]+$/gu,'');
+  if(!value)continue;
+  const known=raw.startsWith('Ï')?AREA_HEADER_READINGS.get(value):null;
+  let clean=confirmedPlace(known||(raw.startsWith('Ï')?legacy(value,true):decode(value,it.fontName)));
+  if(!clean||!/[\u0985-\u09b9]/u.test(clean)||/[0-9০-৯\ufffd\u0080-\u02ff]/u.test(clean)||/^(?:নাম|নম্বর|নং|কোড|ভোটার|ওয়ার্ড|মোট|সর্বমোট|ঠিকানা|পিতা|মাতা)(?:\s|$)/u.test(clean)||banglaSpellingIssues(clean).length)continue;
+  nameVotes.add(clean.normalize('NFC'));
+ }
+ return {area:nameVotes.size===1?[...nameVotes][0]:'',areaCode:codeVotes.size===1?[...codeVotes][0]:'',conflict:nameVotes.size>1||codeVotes.size>1};
+}
+function resolveAreaPages(votes,meta={}){
+ const count=(values)=>{const m=new Map();for(const v of values.filter(Boolean))m.set(v,(m.get(v)||0)+1);return [...m].sort((a,b)=>b[1]-a[1])};
+ const all=[...votes.values()].filter(v=>v&&!v.conflict),codes=count(all.map(v=>v.areaCode)),codeTotal=codes.reduce((n,x)=>n+x[1],0);
+ const areaCode=codes[0]&&codes[0][1]>codeTotal/2?codes[0][0]:'';
+ const names=count(all.filter(v=>!areaCode||!v.areaCode||v.areaCode===areaCode).map(v=>v.area));
+ const total=names.reduce((n,x)=>n+x[1],0),winner=names[0]&&names[0][1]>total/2&&(!codes.length||areaCode)?names[0]:null;
+ if(meta.areaManualConfirmed&&meta.firstPageArea)return {area:confirmedPlace(meta.firstPageArea),areaCode:meta.firstPageAreaCode||areaCode||'',matched:winner?.[1]||0,read:total,manual:true};
+ return {area:winner?.[0]||'',areaCode:areaCode?bn(areaCode):'',matched:winner?.[1]||0,read:total,conflict:!winner||names.length>1||codes.length>1};
+}
+
 async function migrateWardHeaders(){
- const todo=[...filesMap.values()].filter(m=>(!m.wardScanned||m.coverAreaVersion!==1)&&byFile.get(m.id)?.length);
+ const todo=[...filesMap.values()].filter(m=>(!m.wardScanned||m.coverAreaVersion!==AREA_SCHEMA)&&byFile.get(m.id)?.length);
  if(!todo.length)return;
  for(let i=0;i<todo.length;i++){let m=todo[i],doc;
   try{
-   status('প্রথম পৃষ্ঠার ভোটার এলাকা ও নাম হালনাগাদ '+num(i+1)+' / '+num(todo.length));progress(i,todo.length);
    const packet=await readDB('pdfs',m.id);if(!packet?.blob)continue;
    doc=await pdfjs.getDocument({data:new Uint8Array(await packet.blob.arrayBuffer()),useSystemFonts:true,isEvalSupported:false}).promise;
-   const page=await doc.getPage(1),txt=await page.getTextContent(),ctx=headerMetadata(txt.items,pageDecoder(txt.items),{});page.cleanup?.();
-   const first={area:ctx.area||m.firstPageArea||'',areaCode:ctx.areaCode||m.firstPageAreaCode||''};
+   const votes=new Map();let ctx={};
+   for(let pn=1;pn<=doc.numPages;pn++){
+    if(pn===1||pn%12===0||pn===doc.numPages){status('সব পৃষ্ঠার ভোটার এলাকা যাচাই · PDF '+num(i+1)+' / '+num(todo.length)+' · পৃষ্ঠা '+num(pn)+' / '+num(doc.numPages));await tick()}
+    const page=await doc.getPage(pn),txt=await page.getTextContent(),decode=pageDecoder(txt.items);
+    votes.set(pn,strictAreaPage(txt.items,decode,pn,page.view?.[3]));
+    if(pn===1)ctx=headerMetadata(txt.items,decode,{});
+    page.cleanup?.();
+   }
+   const first=resolveAreaPages(votes,m);
    const rows=finishSourceRows((byFile.get(m.id)||[]).map(v=>({...v,ward:v.ward||ctx.ward||''})),first);
    const pending=new Set(m.pendingOCRPages||[]);if(!first.area)pending.add(1);
-   const next={...m,wardScanned:true,coverAreaVersion:1,firstPageArea:confirmedPlace(first.area),firstPageAreaCode:first.areaCode,areas:first.area?[confirmedPlace(first.area)]:[],wards:[...new Set(rows.map(v=>v.ward).filter(Boolean))],pendingOCRPages:[...pending]};
-   if(!first.area){next.status='ocrPending';next.error='প্রথম পৃষ্ঠায় ভোটার এলাকা পাওয়া যায়নি — প্রথম পৃষ্ঠার OCR প্রয়োজন।'}
+   const next={...m,wardScanned:true,coverAreaVersion:AREA_SCHEMA,firstPageArea:first.area,firstPageAreaCode:first.areaCode,areaAudit:{matched:first.matched,read:first.read,pages:doc.numPages},areas:first.area?[first.area]:[],wards:[...new Set(rows.map(v=>v.ward).filter(Boolean))],pendingOCRPages:[...pending]};
+   if(!first.area){next.status='ocrPending';next.error='সব পৃষ্ঠায় নির্ভরযোগ্য ভোটার এলাকা মেলেনি — মূল PDF মিলিয়ে নিন।'}
    await storeExtracted(next,rows)
   }catch{}finally{if(doc)try{await doc.destroy()}catch{}}
-  if(i%10===0)await tick()
+  progress(i+1,todo.length);if(i%10===0)await tick()
  }progress(0,0);rebuild()
 }
-
 
 const MANUAL_KEYS=['serial','name','id','dob','father','mother','address','area','areaCode','ward'];
 function manualSnapshot(v){return Object.fromEntries(MANUAL_KEYS.map(k=>[k,String(v[k]??'')]))}
@@ -1542,16 +1602,17 @@ async function processOne(id,index,total,worker=extractionWorker,report=null,all
   m={...m,status:'processing',error:''};await putMeta(m);
   const packet=await readDB('pdfs',id);if(!packet?.blob)throw Error('সংরক্ষিত মূল PDF পাওয়া যায়নি।');
   doc=await pdfjs.getDocument({data:new Uint8Array(await packet.blob.arrayBuffer()),useSystemFonts:true,isEvalSupported:false,...(worker?{worker}:{})}).promise;
-  let rows=[],context={gender:namedGender(m.name),area:'',areaCode:'',ward:''},areas=new Set(),genders=new Set(),missingPages=[],ocrPages=0,ocrErrors=[],ocrFailed=allowOCR&&ocrSessionUnavailable,firstPageWard='',firstArea={area:m.firstPageArea||'',areaCode:m.firstPageAreaCode||''};
+  let rows=[],context={gender:namedGender(m.name),area:'',areaCode:'',ward:''},areas=new Set(),genders=new Set(),missingPages=[],ocrPages=0,ocrErrors=[],ocrFailed=allowOCR&&ocrSessionUnavailable,firstPageWard='',firstArea={area:'',areaCode:''},areaVotes=new Map();
   for(let pn=1;pn<=doc.numPages;pn++){
    if(pn===1||pn%4===0||pn===doc.numPages){status((allowOCR?'OCR · ':'দ্রুত টেক্সট · ')+'PDF '+num(index+1)+' / '+num(total)+' — '+m.name+' · পৃষ্ঠা '+num(pn)+' / '+num(doc.numPages));if(report)report(index,(pn-1)/Math.max(1,doc.numPages));else progress(index+(pn-1)/Math.max(1,doc.numPages),total);if(pn%12===1)await tick()}
    const pg=await doc.getPage(pn);let txt=await pg.getTextContent(),decode=pageDecoder(txt.items),usedOCR=false,ocrConfidence=0;
+   let areaVote=strictAreaPage(txt.items,decode,pn,pg.view?.[3]);areaVotes.set(pn,areaVote);
    let prepared=logicalItems(txt.items,decode),pageRows=parseItems(txt.items,pn,id,decode,prepared);
    const layerText=txt.items.map(t=>t.str||'').join(''),isScanned=layerText.trim().length<30;
    const prior=oldByPage.get(pn)||[],canScan=allowOCR&&(!wanted||wanted.has(pn));let isBlank=false;if(isScanned&&canScan){try{const ops=await pg.getOperatorList();isBlank=!ops.fnArray.length}catch{}}if(isBlank&&!prior.length){pg.cleanup?.();continue}
    let pageMeta=headerMetadata(txt.items,decode,{},prepared);if(pn===1&&pageMeta.ward)firstPageWard=pageMeta.ward;
    const validLayerRows=pageRows.filter(v=>/^\d{10,17}$/.test(norm(v.id))&&validDob(v.dob)).length;
-   const needOCR=!isBlank&&(isScanned||(!pageRows.length&&pn>1)||(pn===1&&((!pageMeta.area&&!context.area)||(pageMeta.area&&(unresolvedGlyph(pageMeta.area)||banglaSpellingIssues(pageMeta.area).length))))||(!pageRows.length&&/[\ufffd\u0080-\u009f]/u.test(layerText)));
+   const needOCR=!isBlank&&(isScanned||(!pageRows.length&&pn>1)||(pn===1&&!areaVote.area)||(!pageRows.length&&/[\ufffd\u0080-\u009f]/u.test(layerText)));
    // A usable embedded text layer is faster and more faithful than page OCR.
    if(pageRows.length&&validLayerRows>=Math.max(1,Math.ceil(pageRows.length*.6)))pageRows.forEach(v=>{if(['name','father','mother','address'].some(k=>/[\ufffd\u0080-\u009f]/u.test(v[k]||'')))v.parseIssue=true});
    if(needOCR){
@@ -1569,6 +1630,7 @@ async function processOne(id,index,total,worker=extractionWorker,report=null,all
      // Two OCR passes may disagree even when both look plausible. Mark the exact
      // name/parent field for human review; never silently treat disagreement as truth.
      if(candidates.length>1){const alt=candidates.find(c=>c!==best);const key=v=>norm(v.id)||norm(v.serial);const other=new Map(alt.rs.map(v=>[key(v),v]));for(const v of best.rs){const o=other.get(key(v));if(!o||!strictSameRecord(v,o))continue;for(const k of ['name','father','mother']){if(v[k]&&o[k]&&orthographicKey(v[k])!==orthographicKey(o[k]))addOcrAlternative(v,k,o[k])}}}
+     const ocrArea=strictAreaPage(best.r.items,cleanText,pn);if(!areaVote.area&&ocrArea.area)areaVotes.set(pn,{...ocrArea,areaCode:ocrArea.areaCode||areaVote.areaCode});
      const bestHeader=candidates.filter(c=>c.hm.area).sort((a,b)=>(b.hm.area==='ব্রাহ্মণখালী')-(a.hm.area==='ব্রাহ্মণখালী')||b.r.confidence-a.r.confidence)[0];
      if(bestHeader)pageMeta={...pageMeta,...Object.fromEntries(Object.entries(bestHeader.hm).filter(([k,v])=>v!==''&&v!==0&&v!==false))};if(pn===1&&!pageMeta.area&&!bestHeader)pendingPages.add(pn);if(isScanned&&!best.rs.length&&pn>1)pendingPages.add(pn);
      if(best.rs.length&&(isScanned||best.score>scoreRows(pageRows))){txt={items:best.r.items};decode=cleanText;prepared=best.prep;pageRows=best.rs;usedOCR=true;ocrConfidence=best.r.confidence;ocrPages++}
@@ -1586,11 +1648,6 @@ async function processOne(id,index,total,worker=extractionWorker,report=null,all
    const preservePage=prior.length>0&&((wanted&&!wanted.has(pn))||(!allowOCR&&prior.some(r=>r.ocr))||mustKeepPreviousPage(prior,pageRows));
    if(preservePage){if(!wanted||wanted.has(pn))pendingPages.add(pn);pageRows=prior.map(r=>({...r}));}
    const layerMeta=headerMetadata(txt.items,decode,{},prepared);context=headerMetadata(txt.items,decode,context,prepared);
-   if(pn===1){
-    const cover=pageMeta.area?pageMeta:layerMeta;
-    if(cover.area){firstArea={area:confirmedPlace(cover.area),areaCode:cover.areaCode||firstArea.areaCode||''}}
-    if(!firstArea.area)pendingPages.add(1);
-   }
    // Header-only OCR can recover an area without replacing a valid text layer.
    if(pageMeta.area){context.area=pageMeta.area;context.areaRaw=pageMeta.areaRaw||pageMeta.area;context.areaCode=pageMeta.areaCode||context.areaCode;context.ward=pageMeta.ward||context.ward}
    // All scanned-page data requires human comparison. Never invent missing fields.
@@ -1605,10 +1662,11 @@ async function processOne(id,index,total,worker=extractionWorker,report=null,all
   }
   if(!rows.length&&byFile.get(id)?.length)throw Error('নতুন করে কোনো রেকর্ড পাওয়া যায়নি; পুরনো সংরক্ষিত রেকর্ড রাখা হয়েছে।');
   const recognized=[...genders].filter(g=>g!=='unknown');const gender=recognized.length>1?'mixed':recognized[0]||context.gender||'unknown';
+  firstArea=resolveAreaPages(areaVotes,m);if(!firstArea.area)pendingPages.add(1);
   rows=finishSourceRows(preserveManualEdits(rows,oldRows),firstArea);refreshDuplicateFlags(rows);
   const issues=rows.filter(v=>reasons(v).length).length;
-  const warnings=[];if(context.expected&&context.expected!==rows.length)warnings.push('PDF-এ ঘোষিত '+num(context.expected)+' জন; শনাক্ত '+num(rows.length)+' জন।');if(missingPages.length)warnings.push('পড়া হয়নি '+num(missingPages.length)+' পৃষ্ঠা।');if(ocrErrors.length)warnings.push('OCR: '+ocrErrors[0]);if(issues)warnings.push(num(issues)+'টি রেকর্ড যাচাই প্রয়োজন।');if(pendingPages.size)warnings.push(num(pendingPages.size)+' পৃষ্ঠার OCR বাকি।');
-  m={...m,pages:doc.numPages,count:rows.length,areas:[...new Set(rows.filter(v=>v.area).map(officialLabel))],wards:[...new Set(rows.map(v=>v.ward).filter(Boolean))],wardScanned:true,coverAreaVersion:1,firstPageArea:confirmedPlace(firstArea.area),firstPageAreaCode:firstArea.areaCode,extractVersion:12,pendingOCRPages:[...pendingPages],gender,ocrPages,expectedCount:context.expected||0,status:pendingPages.size?'ocrPending':rows.length?(warnings.length?'review':'ready'):'empty',error:rows.length?warnings.join(' '):'PDF সংরক্ষিত, কিন্তু ভোটার রেকর্ড শনাক্ত হয়নি। '+(warnings.join(' ')||'বাকি OCR চালান।')};
+  const warnings=[];if(!firstArea.area)warnings.push('সব পৃষ্ঠায় ভোটার এলাকার নির্ভরযোগ্য মিল পাওয়া যায়নি।');else if(firstArea.conflict)warnings.push('ভোটার এলাকা '+num(firstArea.matched)+' / '+num(firstArea.read)+' পাঠে মিলে গেছে — ভিন্ন পাঠ মূল PDF-এ যাচাই করুন।');if(context.expected&&context.expected!==rows.length)warnings.push('PDF-এ ঘোষিত '+num(context.expected)+' জন; শনাক্ত '+num(rows.length)+' জন।');if(missingPages.length)warnings.push('পড়া হয়নি '+num(missingPages.length)+' পৃষ্ঠা।');if(ocrErrors.length)warnings.push('OCR: '+ocrErrors[0]);if(issues)warnings.push(num(issues)+'টি রেকর্ড যাচাই প্রয়োজন।');if(pendingPages.size)warnings.push(num(pendingPages.size)+' পৃষ্ঠার OCR বাকি।');
+  m={...m,pages:doc.numPages,count:rows.length,areas:[...new Set(rows.filter(v=>v.area).map(officialLabel))],wards:[...new Set(rows.map(v=>v.ward).filter(Boolean))],wardScanned:true,coverAreaVersion:AREA_SCHEMA,areaAudit:{matched:firstArea.matched,read:firstArea.read,pages:doc.numPages},firstPageArea:confirmedPlace(firstArea.area),firstPageAreaCode:firstArea.areaCode,extractVersion:12,pendingOCRPages:[...pendingPages],gender,ocrPages,expectedCount:context.expected||0,status:pendingPages.size?'ocrPending':rows.length?(warnings.length?'review':'ready'):'empty',error:rows.length?warnings.join(' '):'PDF সংরক্ষিত, কিন্তু ভোটার রেকর্ড শনাক্ত হয়নি। '+(warnings.join(' ')||'বাকি OCR চালান।')};
   await storeExtracted(m,rows);return rows.length>0||pendingPages.size>0
  }catch(e){
   try{await putMeta({...m,status:'error',error:String(e.message||e),count:byFile.get(id)?.length||m.count||0})}catch{}
@@ -1700,7 +1758,7 @@ async function restoreBackup(file){
    const id=await fileID(blob);if(filesMap.has(id)){skipped++;continue}
    if(await blob.slice(0,5).text()!=='%PDF-')throw Error('ব্যাকআপে অবৈধ PDF রয়েছে।');
    const srcRows=Array.isArray(data.rows)?data.rows:[];let rows=srcRows.filter(v=>v&&typeof v==='object').map((v,n)=>uidRow({serial:String(v.serial??''),name:String(v.name??''),id:String(v.id??''),father:String(v.father??''),mother:String(v.mother??''),dob:String(v.dob??''),job:String(v.job??''),address:String(v.address??''),page:Math.max(1,Number(v.page)||1),x:Number(v.x)||0,y:Number(v.y)||0,area:v.area,areaCode:v.areaCode,ward:v.ward,gender:v.gender,ocr:!!v.ocr,ocrConfidence:v.ocrConfidence,ocrAlternatives:v.ocrAlternatives&&typeof v.ocrAlternatives==='object'?Object.fromEntries(['name','father','mother'].filter(k=>typeof v.ocrAlternatives[k]==='string').map(k=>[k,v.ocrAlternatives[k]])):undefined,autoCorrections:Array.isArray(v.autoCorrections)?v.autoCorrections.filter(c=>c&&REVIEW_KEYS.includes(c.field)).map(c=>({field:c.field,before:String(c.before??''),after:String(c.after??''),method:String(c.method??''),confidence:Number.isFinite(c.confidence)?c.confidence:null,reviewed:!!c.reviewed,...(c.finalValue!==undefined?{finalValue:String(c.finalValue)}:{}),...(c.reviewedAt?{reviewedAt:String(c.reviewedAt)}:{})})):[],parseIssue:!!v.parseIssue,parseIssueFields:Array.isArray(v.parseIssueFields)?v.parseIssueFields.filter(k=>MANUAL_KEYS.includes(k)):[],duplicate:!!v.duplicate,verified:!!v.verified,_manualEdits:v._manualEdits&&typeof v._manualEdits==='object'?Object.fromEntries(MANUAL_KEYS.filter(k=>Object.hasOwn(v._manualEdits,k)).map(k=>[k,String(v._manualEdits[k]??'')])):undefined,_manualOriginal:v._manualOriginal&&typeof v._manualOriginal==='object'?{page:Math.max(1,Number(v._manualOriginal.page)||1),serial:String(v._manualOriginal.serial??''),id:String(v._manualOriginal.id??''),name:String(v._manualOriginal.name??'')}:undefined},id,n));
-   let m={id,name:m0.name,size,createdAt:Number(m0.createdAt)||Date.now(),status:m0.status==='ocrPending'||m0.pendingOCRPages?.length?'ocrPending':rows.length?'ready':'queued',pendingOCRPages:Array.isArray(m0.pendingOCRPages)?m0.pendingOCRPages.filter(n=>Number.isInteger(n)&&n>0):[],count:rows.length,pages:Number(m0.pages)||0,areas:[...new Set(rows.filter(v=>v.area).map(officialLabel))],wards:[...new Set(rows.map(v=>v.ward).filter(Boolean))],wardScanned:!!m0.wardScanned,coverAreaVersion:m0.coverAreaVersion===1?1:0,firstPageArea:m0.coverAreaVersion===1?confirmedPlace(m0.firstPageArea||''):'',firstPageAreaCode:m0.coverAreaVersion===1?String(m0.firstPageAreaCode||''):'',extractVersion:m0.extractVersion||0,gender:['male','female','mixed','unknown'].includes(m0.gender)?m0.gender:'unknown',override:['male','female','unknown'].includes(m0.override)?m0.override:'',error:''};
+   let m={id,name:m0.name,size,createdAt:Number(m0.createdAt)||Date.now(),status:m0.status==='ocrPending'||m0.pendingOCRPages?.length?'ocrPending':rows.length?'ready':'queued',pendingOCRPages:Array.isArray(m0.pendingOCRPages)?m0.pendingOCRPages.filter(n=>Number.isInteger(n)&&n>0):[],count:rows.length,pages:Number(m0.pages)||0,areas:[...new Set(rows.filter(v=>v.area).map(officialLabel))],wards:[...new Set(rows.map(v=>v.ward).filter(Boolean))],wardScanned:!!m0.wardScanned,coverAreaVersion:m0.coverAreaVersion===AREA_SCHEMA?AREA_SCHEMA:0,areaManualConfirmed:!!m0.areaManualConfirmed,firstPageArea:m0.coverAreaVersion===AREA_SCHEMA||m0.areaManualConfirmed?confirmedPlace(m0.firstPageArea||''):'',firstPageAreaCode:m0.coverAreaVersion===AREA_SCHEMA||m0.areaManualConfirmed?String(m0.firstPageAreaCode||''):'',extractVersion:m0.extractVersion||0,gender:['male','female','mixed','unknown'].includes(m0.gender)?m0.gender:'unknown',override:['male','female','unknown'].includes(m0.override)?m0.override:'',error:''};
    await writeDB(STORES,tx=>{tx.objectStore('meta').put(m);tx.objectStore('pdfs').put({id,blob});tx.objectStore('records').put({id,rows})});filesMap.set(id,m);byFile.set(id,rows);added++;await tick()
   }
   if(offset!==file.size)throw Error('ব্যাকআপের শেষে অতিরিক্ত ডেটা আছে।');
@@ -1812,7 +1870,7 @@ function queryScore(v,qs){
 function queryMatches(v,qs){return queryScore(v,qs)>=0}
 function updateAreaChoices(){
  const w=$('wardFilter').value,old=$('officialArea').value,areas=w?(wardAreaCounts.get(w)||new Map()):areaCounts,total=w?(wardCounts.get(w)||0):voters.length;
- $('officialArea').innerHTML='<option value="">'+(w?'এই ওয়ার্ডের সব এলাকা':'সব ভোটার এলাকা')+' — '+num(total)+'</option>'+[...areas.values()].sort((a,b)=>a.label.localeCompare(b.label,'bn')).map(a=>'<option value="'+esc(a.key)+'">'+esc(a.label)+' — '+num(a.count)+'</option>').join('');
+ $('officialArea').innerHTML='<option value="">'+(w?'এই ওয়ার্ডের সব এলাকা':'সব ভোটার এলাকা')+' — '+num(total)+'</option>'+[...areas.values()].sort((a,b)=>a.label.localeCompare(b.label,'bn')).map(a=>'<option value="'+esc(a.key)+'">'+esc(a.label)+'-'+num(a.count)+'</option>').join('');
  $('officialArea').value=areas.has(old)?old:'';
 }
 function filtered(){
@@ -2009,7 +2067,7 @@ async function runHighReview(){
   if(headerOnly){
    const x=a.header?.areaRaw||a.header?.area||'',y=b.header?.areaRaw||b.header?.area||'',agree=!!x&&!!y&&orthographicKey(x)===orthographicKey(y),candidate=agree?confirmedPlace(x):(x||y);
    if(candidate&&orthographicKey(candidate)!==orthographicKey(v.area)){
-    if(agree&&canAutoRepair(updated,'area',candidate,Math.min(a.confidence,b.confidence),true)){if(recordAutoCorrection(updated,'area',candidate,'High OCR · প্রথম পৃষ্ঠার দুই পাঠে মিল',Math.min(a.confidence,b.confidence)))applied++}
+    if(false&&agree&&canAutoRepair(updated,'area',candidate,Math.min(a.confidence,b.confidence),true)){if(recordAutoCorrection(updated,'area',candidate,'High OCR · প্রথম পৃষ্ঠার দুই পাঠে মিল',Math.min(a.confidence,b.confidence)))applied++}
     else if(!updated._manualEdits||!Object.hasOwn(updated._manualEdits,'area')){addOcrAlternative(updated,'area',candidate);suggestions++}
    }
   }
@@ -2142,9 +2200,9 @@ async function commitEdit(){
  lockHigh(true);
  try{
   let meta=filesMap.get(v.source);if(!meta)throw Error('মূল PDF পাওয়া যায়নি');
-  if(Object.hasOwn(edits,'area')||Object.hasOwn(edits,'areaCode')){
+  if((Object.hasOwn(edits,'area')&&edits.area!==v.area)||(Object.hasOwn(edits,'areaCode')&&edits.areaCode!==v.areaCode)){
    const first={area:confirmedPlace(edits.area??meta.firstPageArea??v.area),areaCode:String(edits.areaCode??meta.firstPageAreaCode??v.areaCode??'')};
-   rows=rows.map(r=>applyFirstPageArea(r,first));meta={...meta,firstPageArea:first.area,firstPageAreaCode:first.areaCode,coverAreaVersion:1}
+   rows=rows.map(r=>applyFirstPageArea(r,first));meta={...meta,firstPageArea:first.area,firstPageAreaCode:first.areaCode,coverAreaVersion:AREA_SCHEMA,areaManualConfirmed:true}
   }
   try{await navigator.storage?.persist?.()}catch{}
   await storeExtracted({...meta,areas:[...new Set(rows.filter(r=>r.area).map(officialLabel))],wards:[...new Set(rows.map(r=>r.ward).filter(Boolean))]},rows);
